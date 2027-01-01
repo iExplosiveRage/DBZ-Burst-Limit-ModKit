@@ -362,15 +362,18 @@ class App:
         self.tab_art = self.frame(self.nb, padding=10)
         self.tab_model = self.frame(self.nb, padding=10)
         self.tab_fx = self.frame(self.nb, padding=14)
+        self.tab_moves = self.frame(self.nb, padding=10)
         self.tab_check = self.frame(self.nb, padding=10)
         for t, n in ((self.tab_setup, "1  Setup"), (self.tab_new, "2  New character"), (self.tab_art, "3  Art"),
-                     (self.tab_model, "4  Model"), (self.tab_fx, "5  Effects"), (self.tab_check, "6  Check & test")):
+                     (self.tab_model, "4  Model"), (self.tab_fx, "5  Effects"), (self.tab_moves, "6  Moves & voice"),
+                     (self.tab_check, "7  Check & test")):
             self.nb.add(t, text=n)
         self.build_setup()
         self.build_new()
         self.build_art()
         self.build_model()
         self.build_fx()
+        self.build_moves()
         self.build_check()
         self.build_log(pw)
 
@@ -542,6 +545,8 @@ class App:
                 self.model_base.set(char_choice(ID_TO_CODE.get(s.base, "GOK")))
         else:
             self.mod_info.configure(text="no mod selected" if not self.mod_var.get() else "no slot.toml")
+        if hasattr(self, "mv_tree"):
+            self.mv_tree.delete(*self.mv_tree.get_children())
         if hasattr(self, "art_status"):
             self.art_changed()
 
@@ -1210,7 +1215,205 @@ class App:
         self.run_job("Recolour effects (hue %d)" % hue, job,
                      lambda r, o: self.set_status("Effects recoloured to hue %d. Restart the game to see them." % hue))
 
-    # ------------------------------------------------------------------ 6. check & test
+    # ------------------------------------------------------------------ 6. moves & voice
+    def build_moves(self):
+        t = self.tab_moves
+        t.columnconfigure(0, weight=1)
+        t.rowconfigure(1, weight=1)
+        bar = ttk.Frame(t)
+        bar.grid(row=0, column=0, sticky="ew", pady=(0, 6))
+        ttk.Label(bar, text="Pick a move, then change it below", style="Head.TLabel").pack(side="left")
+        self.run_button(bar, "Load moves", self.load_moves).pack(side="right")
+        self.mv_strings = tk.BooleanVar(value=False)
+        ttk.Checkbutton(bar, text="rush / smash strings too", variable=self.mv_strings).pack(side="right", padx=8)
+        cols = (("id", "Move", 70), ("input", "Input", 230), ("startup", "Start-up", 70), ("total", "Total", 60),
+                ("hits", "Hits", 50), ("damage", "Damage", 70), ("voice", "Voice cues", 110), ("forms", "Forms", 110))
+        tf = ttk.Frame(t)
+        tf.grid(row=1, column=0, sticky="nsew")
+        self.mv_tree = ttk.Treeview(tf, columns=[c[0] for c in cols], show="headings", height=9)
+        for c, n, w in cols:
+            self.mv_tree.heading(c, text=n)
+            self.mv_tree.column(c, width=int(w * self.scale), stretch=c == "input",
+                                anchor="w" if c in ("id", "input") else "center")
+        sb = ttk.Scrollbar(tf, command=self.mv_tree.yview)
+        self.mv_tree.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        self.mv_tree.pack(fill="both", expand=True)
+        ttk.Label(t, text="Start-up = game ticks (60 per second) until the first hit or shot. A change also goes to the "
+                  "move's air and Aura Spark versions.", style="Muted.TLabel").grid(row=2, column=0, sticky="w", pady=4)
+        box = ttk.Frame(t)
+        box.grid(row=3, column=0, sticky="ew")
+        for i in range(3):
+            box.columnconfigure(i, weight=1)
+
+        def group(row, col, text):
+            g = ttk.Labelframe(box, text=text, padding=8)
+            g.grid(row=row, column=col, sticky="nsew", padx=3, pady=3)
+            return g
+        self.mv_startup, self.mv_scale = tk.StringVar(value="20"), tk.StringVar(value="1.2")
+        self.mv_rate, self.mv_from = tk.StringVar(value="1.2"), tk.StringVar(value="0x460")
+        self.mv_active, self.mv_frame = tk.StringVar(), tk.StringVar()
+        self.mv_who = tk.StringVar(value=CHAR_CHOICES[0])
+        self.mv_hue = tk.StringVar(value="Green")
+        self.mv_wav = tk.StringVar()
+
+        g = group(0, 0, "Speed")
+        ttk.Label(g, text="Start-up (ticks)").grid(row=0, column=0, sticky="w")
+        ttk.Entry(g, textvariable=self.mv_startup, width=7).grid(row=0, column=1, padx=6)
+        self.run_button(g, "Set", lambda: self.do_speed(True), accent=False).grid(row=0, column=2)
+        ttk.Label(g, text="Whole move x").grid(row=1, column=0, sticky="w")
+        ttk.Entry(g, textvariable=self.mv_rate, width=7).grid(row=1, column=1, padx=6, pady=3)
+        self.run_button(g, "Apply", lambda: self.do_speed(False), accent=False).grid(row=1, column=2)
+
+        g = group(0, 1, "Damage and colour")
+        ttk.Label(g, text="Damage x").grid(row=0, column=0, sticky="w")
+        ttk.Entry(g, textvariable=self.mv_scale, width=7).grid(row=0, column=1, padx=6, sticky="w")
+        self.run_button(g, "Apply", self.do_damage, accent=False).grid(row=0, column=2)
+        ttk.Label(g, text="Effects colour").grid(row=1, column=0, sticky="w")
+        ttk.Combobox(g, textvariable=self.mv_hue, width=10, values=[n for n, _h in HUE_PRESETS]).grid(
+            row=1, column=1, padx=6, pady=3)
+        self.run_button(g, "Recolour", self.do_move_fx, accent=False).grid(row=1, column=2)
+
+        g = group(0, 2, "Animation from another move")
+        ttk.Combobox(g, textvariable=self.mv_who, width=15, values=["SELF - this slot"] + CHAR_CHOICES,
+                     state="readonly").grid(row=0, column=0, columnspan=2, sticky="w")
+        ttk.Label(g, text="move").grid(row=0, column=2, padx=(6, 2))
+        ttk.Entry(g, textvariable=self.mv_from, width=8).grid(row=0, column=3)
+        ttk.Label(g, text="Hit on frame (or empty)").grid(row=1, column=0, sticky="w", pady=3)
+        ttk.Entry(g, textvariable=self.mv_active, width=6).grid(row=1, column=1, sticky="w")
+        self.run_button(g, "Its moves", self.list_source, accent=False).grid(row=1, column=2, padx=(6, 2))
+        self.run_button(g, "Use", self.do_animation, accent=False).grid(row=1, column=3)
+
+        g = ttk.Labelframe(box, text="Voice line from a WAV file", padding=8)
+        g.grid(row=1, column=0, columnspan=3, sticky="ew", padx=3, pady=3)
+        g.columnconfigure(1, weight=1)
+        self.path_row(g, 0, "WAV", self.mv_wav, kind="file", types=[("WAV sound", "*.wav")], width=30)
+        ttk.Label(g, text="Motion frame (or empty)").grid(row=0, column=3, padx=(12, 4))
+        ttk.Entry(g, textvariable=self.mv_frame, width=6).grid(row=0, column=4)
+        self.run_button(g, "Play it in this move", self.do_voice, accent=False).grid(row=0, column=5, padx=(8, 0))
+        bf = ttk.Frame(t)
+        bf.grid(row=4, column=0, sticky="ew", pady=(6, 0))
+        ttk.Label(bf, text="Every change backs the old files up. Restart the game after changing effects or voice.",
+                  style="Muted.TLabel").pack(side="left")
+        self.run_button(bf, "Moves + effects back to the original", self.do_moves_reset, accent=False).pack(side="right")
+
+    def picked_move(self):
+        s = self.mv_tree.selection()
+        if not s:
+            raise KitError("Pick a move in the list first (Load moves fills it).")
+        return [self.mv_tree.item(s[0], "values")[0]]
+
+    def number(self, var, what, whole=False, empty=False):
+        v = var.get().strip()
+        if not v and empty:
+            return None
+        try:
+            return int(v) if whole else float(v)
+        except ValueError:
+            raise KitError("%s: %r is not a %snumber" % (what, v, "whole " if whole else ""))
+
+    def load_moves(self):
+        mod, strings = self.mod, self.mv_strings.get()
+
+        def job():
+            from . import moves as M
+            slot, fs, ms = M.load(mod)
+            return [r for r in M.rows(ms, M.shot_damage(fs), False, slot.max_form or 0) if strings or r[1]["group"] < 2]
+
+        def done(res, _out):
+            tr = self.mv_tree
+            old = tr.item(tr.selection()[0], "values")[0] if tr.selection() else None
+            tr.delete(*tr.get_children())
+            for name, d in res:
+                item = tr.insert("", "end", values=(
+                    "0x%03x" % d["id"], name, "-" if d["startup"] is None else d["startup"],
+                    "-" if d["total"] is None else d["total"], d["hits"], d["damage"],
+                    ", ".join(map(str, d["voice"])) or "-", d["forms"] or "all"))
+                if "0x%03x" % d["id"] == old:
+                    tr.selection_set(item)
+                    tr.see(item)
+        self.run_job("Load moves", job, done)
+
+    def move_job(self, title, fn):
+        """A change to the picked move; the list is read again afterwards."""
+        self.run_job(title, fn, lambda _r, _o: self.load_moves())
+
+    def do_speed(self, startup):
+        mod, mv = self.mod, self.picked_move()
+        v = self.number(self.mv_startup if startup else self.mv_rate, "Start-up" if startup else "Speed", startup)
+
+        def job():
+            from .moves import run_speed
+            run_speed(mod, mv, None if startup else v, v if startup else None)
+        self.move_job("Speed of %s" % mv[0], job)
+
+    def do_damage(self):
+        mod, mv, v = self.mod, self.picked_move(), self.number(self.mv_scale, "Damage")
+
+        def job():
+            from .moves import run_damage
+            run_damage(mod, mv, v)
+        self.move_job("Damage of %s" % mv[0], job)
+
+    def do_move_fx(self):
+        mod, mv = self.mod, self.picked_move()
+        h = dict(HUE_PRESETS).get(self.mv_hue.get().strip().capitalize())
+        h = self.number(self.mv_hue, "Colour (a name or a hue 0-359)") if h is None else h
+
+        def job():
+            from .movefx import run
+            run(mod, mv, h)
+        self.move_job("Effects of %s" % mv[0], job)
+
+    def do_animation(self):
+        mod, game, mv = self.mod, self.game, self.picked_move()
+        src = "%s:%s" % (char_code(self.mv_who.get()), self.mv_from.get().strip())
+        act = self.number(self.mv_active, "Hit on frame", True, True)
+
+        def job():
+            from .game import Game
+            from .moves import run_animation
+            run_animation(Game(game), mod, mv, src, act)
+        self.move_job("Animation of %s" % mv[0], job)
+
+    def list_source(self):
+        game, who = self.game, char_code(self.mv_who.get())
+        if who == "SELF":
+            raise KitError("The slot's own moves are in the list above.")
+
+        def job():
+            from . import moves as M
+            from .game import Game
+            from .moveset import Moveset
+            g = Game(game)
+            for name, d in M.rows(Moveset(g.read(g.character_files(who)["m0"]))):
+                print("  %s  0x%03x  %s  %s" % (who, d["id"], name, d["forms"]))
+        self.run_job("Moves of %s" % who, job)
+
+    def do_voice(self):
+        mod, mv, wav = self.mod, self.picked_move(), self.mv_wav.get().strip()
+        if not os.path.isfile(wav):
+            raise KitError("Pick a WAV file first.")
+        fr = self.number(self.mv_frame, "Motion frame", True, True)
+
+        def job():
+            from .voice import run_add
+            run_add(mod, mv, wav, fr)
+        self.move_job("Voice line of %s" % mv[0], job)
+
+    def do_moves_reset(self):
+        mod, game = self.mod, self.game
+        if not messagebox.askyesno("blmodkit", "Put the base character's moves and effects back in this mod?\n"
+                                   "Your changes to them are kept in the backup folder.", parent=self.root):
+            return
+
+        def job():
+            from .game import Game
+            from .moves import run_reset
+            run_reset(Game(game), mod)
+        self.move_job("Moves reset", job)
+
+    # ------------------------------------------------------------------ 7. check & test
     def build_check(self):
         t = self.tab_check
         t.columnconfigure(0, weight=1)

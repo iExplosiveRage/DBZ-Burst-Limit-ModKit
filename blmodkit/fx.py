@@ -111,10 +111,11 @@ def ame_nodes(d, a, size):
     def walk(off):
         while off:
             n = a + off
-            nodes.append(dict(off=off, abs=n, type=_u16(d, n + 2), child=_u32(d, n + 20), next=_u32(d, n + 24)))
-            if nodes[-1]["child"]:
-                walk(nodes[-1]["child"])
-            off = nodes[-1]["next"]
+            nd = dict(off=off, abs=n, type=_u16(d, n + 2), child=_u32(d, n + 20), next=_u32(d, n + 24))
+            nodes.append(nd)
+            if nd["child"]:
+                walk(nd["child"])
+            off = nd["next"]
     walk(first)
     offs = sorted(x["off"] for x in nodes) + [size]
     sz = {offs[k]: offs[k + 1] - offs[k] for k in range(len(offs) - 1)}
@@ -268,6 +269,48 @@ def recolour_nux(data, hmap, handles=None, names=None):
     return out, nvc
 
 
+# ----------------------------------------------------------------------------- back to the originals
+
+def restore(game, files, bcode):
+    """The base character's effect files again, with the slot's own texture handles and set names."""
+    from . import nux, textures as T
+    base = game.character_files(bcode)
+    for key in FX_KEYS:
+        path = files.slot.file(key)
+        if not path or key not in base or not slotfile.mod_file(files.mod, path):
+            continue
+        data, cur = game.read(base[key]), files.read(key)
+        if key in ("esp", "eas"):
+            nut, old = Nut(data), Nut(cur).entries
+            if len(old) < len(nut.entries):
+                raise KitError("%s: the mod's %s has fewer textures than the original" % (key, path))
+            for e, o in zip(nut.entries, old):
+                e.gidx = o.gidx
+            data = nut.to_bytes()
+        elif key in ("fx_model", "arst"):
+            f, old = nux.parse(data), [g for g, _o, _d in T.scan_gidx(cur)]
+            if len(old) < len(f.textures):
+                raise KitError("%s: the mod's %s has fewer textures than the original" % (key, path))
+            remap = {t.gidx: g for t, g in zip(f.textures, old)}
+            for t in f.textures:
+                t.gidx = remap[t.gidx]
+            for m in nux.all_materials(f):
+                for tt in m.textures:
+                    tt[0] = remap.get(tt[0], tt[0])
+            (f.nut_name, f.nub_name), f.nut_name_pad, f.nub_name_pad = T.nux_set_names(cur), None, None
+            data = nux.serialize(f)
+        files.put(key, data)
+
+
+def ids_in(bsp):
+    """Every effect id an effect file (BSP) has."""
+    from .movefx import AST, ASE, s16, table
+    from .moveset import Amb
+    b = Amb(bsp, nest=True)
+    return {s16(r, 18) for r in table(b.ents[0][1].ents[0][1], b"#AST", AST)[1]} | \
+        {s16(r, 106) for r in table(b.ents[1][1].ents[0][1], b"#ASE", ASE)[1]}
+
+
 # ----------------------------------------------------------------------------- command
 
 def run(game, mod, hue, slot_code=None, saturation=1.0, source="base", keep_earthy=True, aura_scale=1.0,
@@ -280,6 +323,12 @@ def run(game, mod, hue, slot_code=None, saturation=1.0, source="base", keep_eart
     bcode = ID_TO_CODE.get(slot.base)
     base_files = game.character_files(bcode) if bcode else {}
     hmap = HueMap(hue, saturation, keep_earthy)
+    own = slotfile.mod_file(mod, slot.file("bsp")) if slot.file("bsp") else None
+    # (recolor-fx --move gives moves effect ids the original file doesn't have)
+    if source == "base" and own and "bsp" in base_files and \
+            not ids_in(open(own, "rb").read()) <= ids_in(game.read(base_files["bsp"])):
+        raise KitError("single moves of this slot have effects of their own (recolor-fx --move). Recolour the whole "
+                       "slot with --source mod, or start over with `moves reset`")
     info("Recolouring %s's effects to hue %.0f (saturation x%.2f) from the %s files" % (
         slot.code, hue, saturation, "base character's original" if source == "base" else "mod's current"))
     done = 0
@@ -309,7 +358,8 @@ def run(game, mod, hue, slot_code=None, saturation=1.0, source="base", keep_eart
         elif key in ("esp", "eas"):
             handles = None
             if source == "base":
-                handles = [e.gidx for e in Nut(cur).entries] if cur else None
+                # (recolor-fx --move adds textures after the base character's own)
+                handles = [e.gidx for e in Nut(cur).entries][:len(Nut(data).entries)] if cur else None
                 if handles is None or len(handles) != len(Nut(data).entries):
                     raise KitError("%s: the mod's %s doesn't match the base file - recolour with --source mod "
                                    "or make the slot again" % (key, path))

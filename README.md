@@ -8,7 +8,7 @@ and HUD face.
 **The kit contains no game files.** Each command reads the files it needs from **your own copy
 of the game** (`LONG2DATA_US.CPK` and `default.xex`) while it runs. The mods you make are built
 from your copy as well. When you share a mod, share only the files you made yourself (see
-[Sharing a mod](#7-sharing-a-mod-without-game-files)).
+[Sharing a mod](#8-sharing-a-mod-without-game-files)).
 
 - Python 3.9 or newer on Windows. Packages: `numpy` and `Pillow` (`pip install -r requirements.txt`)
 - The game: the US (NTSC-U) version, installed for the PC recompilation (folder `game_data_root`,
@@ -30,6 +30,9 @@ python -m blmodkit <command> --help
 | `art --src picture.png --mod <mod>` | makes the select card, the big picture and the HUD face from one picture |
 | `import-model ...` | puts your own rigged model on the slot (see [section 3](#3-give-it-another-model)) |
 | `recolor-fx --mod <mod> --hue <deg>` | gives the slot's effects (ki, beams, aura) one colour |
+| `recolor-fx --mod <mod> --move 0x464 --hue <deg>` | the same for the effects of one move only |
+| `moves list / speed / damage / animation / reset` | lists the slot's moves and changes them (see [section 6](#6-moves-and-voice-optional)) |
+| `voice list / export / set / add / reset` | your own voice lines |
 | `hits --mod <mod>` | simulates the slot's rush / smash strings against Goku and Krillin |
 | `check <mod>` | checks a mod: paths, sizes, texture clashes, names, art, voice |
 | `fix-textures --mod <mod>` | gives a slot you made by hand its own texture handles and texture-set names |
@@ -48,7 +51,9 @@ tkinter, which comes with Python from python.org). The tabs follow the steps bel
 4. **Model**: a `.blend` / `.fbx` / `.glb`, size, lip sync and palette options (`import-model`),
    with the preview picture.
 5. **Effects**: hue slider with a colour swatch, saturation, aura size (`recolor-fx`).
-6. **Check & test**: `check` results as a list, the `hits` report, open the mods folder, launch
+6. **Moves & voice**: the move list, and buttons for speed, damage, effects colour of one move,
+   an animation from another character, and a voice line from a WAV (`moves`, `voice`).
+7. **Check & test**: `check` results as a list, the `hits` report, open the mods folder, launch
    the game.
 
 The mod the tabs work on is picked at the top (*Current mod*). Every job prints into the log at
@@ -204,7 +209,65 @@ effect models (vertex colours).
   smaller character.
 - Some hues: 0 red, 30 orange, 60 yellow, 120 green, 190 cyan, 230 blue, 280 purple, 326 pink.
 
-## 6. Test
+**One move only:** add `--move` with the move's id (from `moves list`, next section):
+
+```
+python -m blmodkit recolor-fx --mod "...\Test_Vegeta" --move 0x460 --hue 120
+```
+
+What the move shares with other moves is copied first, so the others keep their colour. Flashes
+and sparks that belong to the game and not to the character stay as they are. The effect file has
+room for a limited number of copies: recolouring every special of Cell or Frieza one by one fills
+it. The command warns when a part has to be recoloured for other moves too.
+
+## 6. Moves and voice (optional)
+
+Start with the list. It shows each move's id, input, start-up, number of hits, damage and voice
+cues:
+
+```
+python -m blmodkit moves list --mod "...\Test_Vegeta"
+```
+
+Then change a move by its id. The change also goes to its air and Aura Spark versions (`--only` =
+just that id):
+
+```
+python -m blmodkit moves speed     --mod "...\Test_Vegeta" --move 0x460 --startup 30
+python -m blmodkit moves speed     --mod "...\Test_Vegeta" --move 0x460 --rate 1.2
+python -m blmodkit moves damage    --mod "...\Test_Vegeta" --move 0x460 --scale 1.5
+python -m blmodkit moves animation --mod "...\Test_Vegeta" --move 0x45c --from PIC:0x460
+```
+
+- `speed --startup 30`: the first hit or shot comes 30 ticks after the button (60 ticks = 1
+  second). Only the part before it changes. `--rate 1.2` plays the whole move 20% faster.
+- `damage --scale`: hits and shots. Values that another move uses too are copied first. Throws and
+  cinematic hits have their damage in the game's code, so they can't be changed here.
+- `animation --from CODE:MOVE`: the move plays another character's animation, fitted to your
+  character's height. The hit or shot moves to the same point as in that animation (`--active` =
+  another frame). To find the id, run `moves list` on a slot made from that character, or use
+  *Its moves* in the GUI.
+- `moves reset`: the base character's moves and effects again.
+
+Voice, from a WAV file (any rate, mono or stereo, up to 20 seconds):
+
+```
+python -m blmodkit voice list   --mod "...\Test_Vegeta"
+python -m blmodkit voice export --mod "...\Test_Vegeta" --out voice_wavs
+python -m blmodkit voice set    --mod "...\Test_Vegeta" --cue 110 --wav line.wav
+python -m blmodkit voice add    --mod "...\Test_Vegeta" --move 0x460 --wav big_bang.wav --frame 4
+```
+
+- `set` replaces what a cue says, in every move that uses it. `add` makes a new cue and plays it in
+  one move instead of that move's own line.
+- The clip gets the loudness of the character's other lines, and the mouth moves with it. Both the
+  US and the JP bank are written (`--wav-jp` = another clip for JP).
+- `voice reset`: the base character's voice again.
+
+Every command that writes files backs the old ones up first, in
+`%LOCALAPPDATA%\blmodkit\cache\backup\<mod>\<time>\`. `--dry-run` only shows what would change.
+
+## 7. Test
 
 1. **Check the mod:**
    ```
@@ -217,7 +280,7 @@ effect models (vertex colours).
    - sizes against the limits above
    - texture handles against the game and your other switched-on mods
    - texture-set names, art sizes, the HUD face count, and the voice banks (US / JP + lip sync)
-2. **Simulate the hits** (only matters after you change the moveset):
+2. **Simulate the hits** (only matters after you change the speed or animation of a rush / smash move):
    ```
    python -m blmodkit hits --mod "...\Test_Vegeta"
    ```
@@ -235,7 +298,7 @@ effect models (vertex colours).
    - The game log (`burstlimit.log`) has a `Slots:` line for every file the slot loads, and a
      warning for anything it falls back on.
 
-## 7. Sharing a mod without game files
+## 8. Sharing a mod without game files
 
 A slot made with `new-slot` starts as copies of the base character's files, which are game files.
 **Don't upload a mod folder as it is.**
@@ -248,7 +311,7 @@ A slot made with `new-slot` starts as copies of the base character's files, whic
 4. Never share `extract` output, the cache folder (`%LOCALAPPDATA%\blmodkit`), or files from
    other games.
 
-## 8. Reference
+## 9. Reference
 
 - `slot.toml`: the header of each generated file explains every key. The game reads `code`,
   `base`, `name`, `colours`, `max_form`, `card`, `portrait`, `tint`, `ultimates`, `dramas`, and
@@ -261,6 +324,7 @@ A slot made with `new-slot` starts as copies of the base character's files, whic
     `check` warns about it.
 - `docs\NUX_FORMAT.md` describes the `.NUX` model format (`blmodkit\nux.py` reads and writes it
   byte for byte). The other formats are described at the top of `blmodkit\ntxr.py`,
-  `blmodkit\cpk.py`, `blmodkit\fx.py` and `blmodkit\hits\formats.py`.
+  `blmodkit\cpk.py`, `blmodkit\fx.py`, `blmodkit\movefx.py`, `blmodkit\moveset.py`,
+  `blmodkit\csb.py`, `blmodkit\adx.py`, `blmodkit\amk.py` and `blmodkit\hits\formats.py`.
 - Online play: extra characters are offline only. Online rooms only match players who have
   the same mods switched on.

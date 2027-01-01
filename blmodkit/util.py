@@ -94,7 +94,10 @@ def cache_dir(*parts):
 
 def info(msg):
     print(msg)
-    sys.stdout.flush()
+    try:
+        sys.stdout.flush()
+    except OSError:             # the output was piped to a program that stopped reading
+        pass
 
 
 def warn(msg):

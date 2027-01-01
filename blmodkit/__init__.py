@@ -7,4 +7,4 @@ read at run time from the user's LONG2DATA_US.CPK (and default.xex for a few num
 Run `python -m blmodkit --help` for the commands; README.md has the step-by-step guide.
 """
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
